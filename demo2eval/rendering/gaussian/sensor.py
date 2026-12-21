@@ -115,7 +115,7 @@ class CameraWorker:
             self.connection = _UnixEndpoint(parent.fileno(), parent)
             with child:
                 environment = {
-                    **isolated_environment(os.environ),
+                    **isolated_environment(os.environ, strip_runtime=True),
                     "PYTHONDONTWRITEBYTECODE": "1",
                     "HF_HUB_OFFLINE": "1",
                     "TRANSFORMERS_OFFLINE": "1",

@@ -31,9 +31,18 @@ TORCH_HOME HF_HOME HF_HUB_OFFLINE TRANSFORMERS_OFFLINE SSL_CERT_FILE SSL_CERT_DI
 )
 
 
-def isolated_environment(source: dict[str, str]) -> dict[str, str]:
+RUNTIME_ENV = frozenset(
+    """
+LD_LIBRARY_PATH PYTHONPATH VIRTUAL_ENV CONDA_PREFIX
+ISAAC_PATH ISAACSIM_PATH ISAACSIM_PYTHON_EXE CARB_APP_PATH
+EXP_PATH PXR_PLUGINPATH_NAME
+""".split()
+)
+
+
+def isolated_environment(source: dict[str, str], *, strip_runtime: bool = False) -> dict[str, str]:
     """Pass only the runtime and accelerator settings needed by trusted local tools."""
-    allowed = WORKER_ENV
+    allowed = WORKER_ENV - RUNTIME_ENV if strip_runtime else WORKER_ENV
     return {k: v for k, v in source.items() if k in allowed or k.startswith("LC_")}
 
 
@@ -42,12 +51,21 @@ def spawn_process(argv, **options) -> subprocess.Popen:
     options.setdefault("env", isolated_environment(os.environ))
     code = r"""
 import ctypes, os, signal, subprocess, sys
-def stop(_number, _frame):
+child = None
+def hard_stop(_number, _frame):
     os.killpg(os.getpgrp(), signal.SIGKILL)
-signal.signal(signal.SIGTERM, stop)
-signal.signal(signal.SIGHUP, stop)
+def forward_stop(number, _frame):
+    if child is None:
+        os._exit(128 + number)
+    try:
+        child.terminate()
+    except ProcessLookupError:
+        pass
+signal.signal(signal.SIGUSR1, hard_stop)
+signal.signal(signal.SIGTERM, forward_stop)
+signal.signal(signal.SIGHUP, forward_stop)
 libc = ctypes.CDLL(None)
-assert libc.prctl(1, signal.SIGTERM, 0, 0, 0) == 0, 'cannot bind worker lifetime'
+assert libc.prctl(1, signal.SIGUSR1, 0, 0, 0) == 0, 'cannot bind worker lifetime'
 assert os.getppid() == int(sys.argv[1]), 'job controller disappeared'
 child = subprocess.Popen(sys.argv[2:])
 result = child.wait()
@@ -98,7 +116,10 @@ def terminate_process(process: subprocess.Popen, *, grace_s: float = 3):
         try:
             process.wait(timeout=grace_s)
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             process.wait()
 
 
@@ -119,7 +140,10 @@ def stop_owned_process(identity: dict | None, *, host_process_view: bool = False
         if time.monotonic() >= deadline:
             current = resolve_process(identity, host_process_view=host_process_view)
             if current not in (None, -1):
-                os.killpg(current, signal.SIGKILL)
+                try:
+                    os.killpg(current, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             break
         time.sleep(0.05)
     return True
@@ -128,17 +152,24 @@ def stop_owned_process(identity: dict | None, *, host_process_view: bool = False
 def process_memory_gib(pid: int) -> float:
     """Account for children, including tools that launch their own workers."""
     pending = [pid]
+    seen: set[int] = set()
     total = 0
     while pending:
         current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
         root = Path(f"/proc/{current}")
         try:
             for line in (root / "status").read_text().splitlines():
                 if line.startswith("VmRSS:"):
                     total += int(line.split()[1]) * 1024
-            children = root / f"task/{current}/children"
-            pending.extend(int(x) for x in children.read_text().split())
-        except (FileNotFoundError, ProcessLookupError):
+            for thread_dir in (root / "task").iterdir():
+                try:
+                    pending.extend(int(x) for x in (thread_dir / "children").read_text().split())
+                except (FileNotFoundError, ProcessLookupError, PermissionError):
+                    continue
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
             continue
     return total / 2**30
 

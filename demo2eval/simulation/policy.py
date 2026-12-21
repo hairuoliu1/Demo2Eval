@@ -275,7 +275,7 @@ class LocalPolicyServer:
         self.ready = directory / ".policy-endpoint"
         self.ready.unlink(missing_ok=True)
         environment = {
-            **isolated_environment(os.environ),
+            **isolated_environment(os.environ, strip_runtime=True),
             **{
                 k: v
                 for k, v in os.environ.items()

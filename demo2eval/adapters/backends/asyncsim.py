@@ -164,7 +164,10 @@ def controller_environment(settings: AsyncEvaluation) -> dict[str, str]:
     pythonpath = [str(path) for path in libraries]
     if extra := os.environ.get("DEMO2EVAL_POLICY_LIBRARIES"):
         pythonpath.append(extra)
-    return {**isolated_environment(os.environ), "PYTHONPATH": os.pathsep.join(pythonpath)}
+    return {
+        **isolated_environment(os.environ, strip_runtime=True),
+        "PYTHONPATH": os.pathsep.join(pythonpath),
+    }
 
 
 def probe_controller(settings: AsyncEvaluation) -> dict:
