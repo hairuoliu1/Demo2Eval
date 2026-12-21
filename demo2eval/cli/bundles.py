@@ -50,6 +50,7 @@ def dispatch(args):
             robodojo=args.robodojo,
             timing_profile=args.timing_profile,
             policy_adapters=tuple(args.policy_adapter),
+            ledger=args.workbench / "ledger.sqlite",
         )
     if args.bundle_operation == "check":
         return bundle.validate(args.source.resolve())

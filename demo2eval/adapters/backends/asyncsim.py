@@ -844,7 +844,27 @@ def evaluate(
             )
 
         def reset_evidence():
-            nonlocal audit, contacts
+            nonlocal audit, contacts, physics_steps
+            if audit is not None:
+                audit.close()
+                audit = None
+            evidence.clear()
+            for trace in (
+                times,
+                measured,
+                targets,
+                drive_targets,
+                velocities,
+                efforts,
+                joint_names,
+                arm_columns,
+                object_poses,
+                object_velocities,
+                contact_trace,
+            ):
+                trace.clear()
+            physics_steps = 0
+            contacts = None
             evidence.update(_initial_readback(environment, output))
             if settings.contact_subjects:
                 from demo2eval.simulation.contacts import ContactRecorder
@@ -963,7 +983,9 @@ def evaluate(
                 settings.response_delay_frames if settings.response_delay_s is None else None
             ),
             "response_delay_s": settings.response_seconds(endpoint.control_hz),
-            "camera_delay_frames": settings.camera_delay_frames,
+            "camera_delay_frames": (
+                settings.camera_delay_frames if settings.camera_delay_s is None else None
+            ),
             "camera_delay_s": settings.camera_seconds(endpoint.control_hz),
             "camera_capture_phase_s": named_phases,
             "response_timing": settings.response_timing,
@@ -1004,7 +1026,13 @@ def evaluate(
             contact_object_names=np.asarray(contacts.names if contacts else (), dtype=str),
             contact_filter_names=np.asarray(contacts.filters if contacts else (), dtype=str),
         )
-        arm_error = np.asarray(measured)[:, arm_columns] - np.asarray(targets)[:, arm_columns]
+        if measured:
+            arm_error = np.asarray(measured)[:, arm_columns] - np.asarray(targets)[:, arm_columns]
+            arm_rmse_rad = float(np.sqrt(np.mean(arm_error**2)))
+            arm_max_abs_rad = float(np.max(np.abs(arm_error)))
+        else:
+            arm_rmse_rad = None
+            arm_max_abs_rad = None
         sensor_report = environment.capture_manager.sensor_report or {}
         performance["gaussian_render_s"] = sensor_report.get("render_s")
         accepted = (
@@ -1044,8 +1072,8 @@ def evaluate(
                 "use_fabric": bool(environment.use_fabric),
             },
             "arm_tracking": {
-                "rmse_rad": float(np.sqrt(np.mean(arm_error**2))),
-                "max_abs_rad": float(np.max(np.abs(arm_error))),
+                "rmse_rad": arm_rmse_rad,
+                "max_abs_rad": arm_max_abs_rad,
                 "effort_scope": "Isaac Lab implicit PD estimate; not measured motor torque",
             },
             "videos": files,
