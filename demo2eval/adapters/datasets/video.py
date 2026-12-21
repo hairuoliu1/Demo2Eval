@@ -34,7 +34,10 @@ class VideoWriter:
 
     def close(self):
         try:
-            self.proc.stdin.close()
+            try:
+                self.proc.stdin.close()
+            except BrokenPipeError:
+                pass
             if self.proc.wait(timeout=60):
                 raise RuntimeError("video encoder failed")
         finally:
@@ -91,12 +94,21 @@ def video_frames(path: Path, *, select: tuple[int, ...] | None = None):
     try:
         yield frames()
     finally:
-        process.stdout.close()
-        process.stdout = None
         if not exhausted and process.poll() is None:
             process.terminate()
-        error = process.communicate(timeout=15)[1].decode(errors="replace")
-        if process.returncode not in (0, -15, 255):
+        if process.stdout is not None:
+            process.stdout.close()
+            process.stdout = None
+        try:
+            error = process.communicate(timeout=15)[1].decode(errors="replace")
+        except subprocess.TimeoutExpired:
+            process.kill()
+            error = process.communicate(timeout=10)[1].decode(errors="replace")
+            if exhausted:
+                raise RuntimeError(f"video decoding timed out: {error[-500:]}") from None
+        if exhausted and process.returncode != 0:
+            raise RuntimeError(f"video decoding failed: {error[-500:]}")
+        if not exhausted and process.returncode not in (0, -13, -15, 255):
             raise RuntimeError(f"video decoding failed: {error[-500:]}")
 
 

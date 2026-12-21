@@ -181,10 +181,21 @@ def adapt(source: Path, output: Path) -> dict:
 
 
 def _timelines(bundle, replay_source, gripper_source):
+    separate_gripper = (
+        gripper_source is not None
+        and replay_source != "controller"
+        and gripper_source != replay_source
+    )
     timelines = [
-        command_timeline(bundle, arm, replay_source, gripper_source) for arm in bundle.arms
+        command_timeline(bundle, arm, replay_source, None if separate_gripper else gripper_source)
+        for arm in bundle.arms
     ]
-    origin = recording_origin(bundle, timelines)
+    gripper_timelines = (
+        [command_timeline(bundle, arm, gripper_source) for arm in bundle.arms]
+        if separate_gripper
+        else []
+    )
+    origin = recording_origin(bundle, [*timelines, *gripper_timelines])
     coverage = {}
     for arm, timeline in zip(bundle.arms, timelines, strict=True):
         start = float(timeline.times_s.min())
